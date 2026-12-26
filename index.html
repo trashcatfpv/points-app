@@ -1,0 +1,276 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Points Tracker</title><link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#10131f"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}html,body{overflow-x:clip}
+body{margin:0;background:#10131f;color:#eef1f8;font-family:-apple-system,system-ui,sans-serif;
+padding:calc(14px + env(safe-area-inset-top)) 14px calc(96px + env(safe-area-inset-bottom));
+max-width:760px;margin-inline:auto;line-height:1.35}
+h1{font-size:28px;margin:4px 0}h2{font-size:19px;margin:0 0 8px}h3{margin:14px 0 6px;font-size:15px;color:#a9b8e8}
+.muted{color:#9aa3b8}.tiny{font-size:12px}.card{background:#1a1f30;border:1px solid #2c3450;border-radius:16px;padding:14px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 0;min-width:0}
+button{background:#4f6df5;color:#fff;border:0;border-radius:12px;padding:12px 10px;font-size:15px;font-weight:600;cursor:pointer;max-width:100%}
+button.ghost{background:#232a42;color:#eef1f8;border:1px solid #39436a}
+button.small{padding:8px 10px;font-size:13px}button.danger{background:#6e2b33}
+button.seg{background:#232a42;color:#9aa3b8;border:1px solid #39436a}
+button.seg.on{background:#4f6df5;color:#fff;border-color:#4f6df5}
+input,select{width:100%;min-width:0;max-width:100%;background:#12172a;color:#eef1f8;border:1px solid #39436a;
+border-radius:10px;padding:11px;font-size:16px;margin:4px 0}
+label{font-size:12px;color:#9aa3b8;display:block;margin-top:8px}
+.chip{display:inline-block;background:#232a42;border:1px solid #39436a;border-radius:999px;padding:3px 9px;font-size:12px;margin:2px 2px 2px 0}
+.chip.warn{background:#5a4314;border-color:#a07c20}.chip.good{background:#1f4028;border-color:#3f7a4e}
+.title{font-size:17px;font-weight:700;overflow-wrap:anywhere}
+.person{display:flex;align-items:center;gap:12px;cursor:pointer}
+.person .grow{flex:1 1 0;min-width:0}
+.total{font-size:26px;font-weight:800;text-align:center;min-width:64px}
+.total span{display:block;font-size:11px;font-weight:400;color:#9aa3b8}
+.banner{background:#1c2747;border:1px solid #39436a;border-radius:14px;padding:12px 14px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{color:#9aa3b8;font-size:11px;text-align:left;padding:6px 4px;border-bottom:1px solid #39436a}
+td{padding:9px 4px;border-bottom:1px solid #232a42;vertical-align:middle}
+tr.off td{opacity:.45}
+td .row{flex-wrap:nowrap;flex-direction:column;gap:4px}td button{flex:1 1 0;padding:6px 8px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.stat{background:#1a1f30;border:1px solid #2c3450;border-radius:14px;padding:12px;text-align:center}
+.stat b{font-size:24px;display:block}.stat span{font-size:11px;color:#9aa3b8}
+nav{position:fixed;bottom:0;left:0;right:0;width:100%;background:#141927ee;display:flex;border-top:1px solid #2c3450;
+padding-bottom:env(safe-area-inset-bottom);z-index:30;backdrop-filter:blur(8px)}
+nav button{flex:1 1 0;min-width:0;background:none;color:#9aa3b8;border-radius:0;padding:13px 2px;font-size:13px}
+nav button.on{color:#8fa6ff}
+.modal{position:fixed;inset:0;background:#000a;z-index:40;overflow-y:auto;padding:calc(16px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom))}
+.modal .card{max-width:640px;margin:0 auto}
+.modal img.preview{width:100%;border-radius:12px;margin:8px 0}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));
+background:#232a42;border:1px solid #4f6df5;padding:10px 16px;border-radius:999px;z-index:50;display:none;max-width:92vw;text-align:center}
+</style></head><body>
+<h1>📋 Points Tracker</h1><div class="muted tiny">Attendance points — on this device, works offline.</div>
+<div id="app"></div><div id="modal"></div><div id="toast"></div>
+<nav id="nav"></nav>
+<script>
+let DB={people:[]},tab='roster',currentId=null,q='',sortMode='points';
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now()+Math.floor(Math.random()*99999);
+function toast(m){let t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)}
+
+// ---------- date / points math (pure, tested) ----------
+const DAY=864e5;
+function isoOf(d){return d.toISOString().slice(0,10)}
+function todayISO(){let n=new Date();return isoOf(new Date(Date.UTC(n.getFullYear(),n.getMonth(),n.getDate())))}
+function addDaysISO(iso,n){let[a,b,c]=iso.split('-').map(Number);return isoOf(new Date(Date.UTC(a,b-1,c)+n*DAY))}
+function cutoffISO(today){return addDaysISO(today||todayISO(),-181)}
+function fallOffISO(iso){return addDaysISO(iso,181)}
+function isActive(iso,today){return iso>cutoffISO(today)}
+function fmt(iso){if(!iso)return'—';let[a,b,c]=iso.split('-').map(Number);return b+'/'+c+'/'+a}
+function personStats(p,today){
+ let pts=[...(p.points||[])].sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:0);
+ let run=0,activeTotal=0,nextFall=null;
+ let rows=pts.map(pt=>{let active=isActive(pt.date,today),fo=fallOffISO(pt.date);
+  if(active){run+=pt.value;activeTotal+=pt.value;if(!nextFall||fo<nextFall)nextFall=fo}
+  return{...pt,active,fallOff:fo,running:active?run:null}});
+ return{rows,activeTotal,nextFall}}
+const fmtPts=v=>(Math.round(v*2)/2).toString();
+
+// ---------- storage ----------
+function idb(){return new Promise((res,rej)=>{let r=indexedDB.open('points-tracker',1);
+ r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function save(){let d=await idb();await new Promise(r=>{let t=d.transaction('kv','readwrite');t.objectStore('kv').put(DB,'db');t.oncomplete=r})}
+async function load(){let d=await idb();let v=await new Promise(r=>{let g=d.transaction('kv').objectStore('kv').get('db');
+ g.onsuccess=()=>r(g.result);g.onerror=()=>r(null)});
+ if(v){DB=v}else{try{DB=await(await fetch('seed.json')).json()}catch(e){}await save()}normalize()}
+function normalize(){DB.people=(DB.people||[]).map(p=>({id:p.id||uid(),name:String(p.name||''),
+ points:(p.points||[]).filter(pt=>pt&&/^\d{4}-\d{2}-\d{2}$/.test(pt.date))
+  .map(pt=>({id:pt.id||uid(),date:pt.date,value:pt.value==0.5?0.5:1}))}))}
+async function persist(){await save();render();ghBackup(false)}
+
+// ---------- views ----------
+function render(){renderNav();if(tab=='settings')return viewSettings();
+ let p=DB.people.find(x=>x.id==currentId);if(p)return viewPerson(p);currentId=null;viewRoster()}
+function renderNav(){$('#nav').innerHTML=[['roster','📋 Roster'],['settings','⚙️ Settings']]
+ .map(([k,l])=>`<button class="${tab==k?'on':''}" onclick="tab='${k}';if('${k}'=='roster')currentId=null;render()">${l}</button>`).join('')}
+function banner(){return`<div class="banner">Points from absences on or before <b>${fmt(cutoffISO())}</b>
+ (181 days ago) have fallen off and no longer count.</div>`}
+function viewRoster(){
+ let list=DB.people.map(p=>({p,s:personStats(p)}))
+  .filter(({p})=>!q||p.name.toUpperCase().includes(q.toUpperCase()));
+ list.sort((a,b)=>sortMode=='name'?a.p.name.localeCompare(b.p.name)
+  :(b.s.activeTotal-a.s.activeTotal)||a.p.name.localeCompare(b.p.name));
+ $('#app').innerHTML=banner()+`
+ <input placeholder="Search people…" value="${esc(q)}" oninput="q=this.value;render();let i=document.querySelector('input');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
+ <div class="row"><button class="small ${sortMode=='points'?'':'ghost'}" onclick="sortMode='points';render()">Highest points first</button>
+ <button class="small ${sortMode=='name'?'':'ghost'}" onclick="sortMode='name';render()">Name A–Z</button></div>
+ <button style="width:100%;margin-top:8px" onclick="editPerson()">+ Add person</button>
+ ${DB.people.length==0?`<div class="card"><div class="title">No one on the roster yet</div>
+  <p class="muted">Add your first person above, then tap their name to log absence points.
+  A full-shift absence is 1 point, a half-shift is 0.5, and each point falls off 181 days after the absence.</p></div>`
+ :list.length?list.map(({p,s})=>`<div class="card person" onclick="currentId=${p.id};render()">
+   <div class="grow"><div class="title">${esc(p.name)}</div>
+   <div class="muted tiny">${s.nextFall?'Next fall-off '+fmt(s.nextFall):'No active points'}</div></div>
+   <div class="total">${fmtPts(s.activeTotal)}<span>active pts</span></div></div>`).join('')
+ :'<div class="card muted">No one matches that search.</div>'}`}
+function viewPerson(p){let s=personStats(p);
+ $('#app').innerHTML=`
+ <button class="ghost small" onclick="currentId=null;render()">← Roster</button>
+ <h2 style="margin-top:10px" class="title">${esc(p.name)}</h2>
+ <div class="stats"><div class="stat"><b>${fmtPts(s.activeTotal)}</b><span>current active total</span></div>
+ <div class="stat"><b style="font-size:19px;padding-top:4px">${s.nextFall?fmt(s.nextFall):'—'}</b><span>next fall-off</span></div></div>
+ ${banner()}
+ <button style="width:100%" onclick="editPoint(${p.id})">+ Add point</button>
+ <div class="card" style="padding:6px 10px;overflow-x:auto">
+ ${s.rows.length?`<table><thead><tr><th>Absence</th><th>Full/Half</th><th>Running</th><th>Falls off</th><th></th></tr></thead>
+ <tbody>${s.rows.map(r=>`<tr class="${r.active?'':'off'}">
+  <td>${fmt(r.date)}${r.active?'':' <span class="chip warn">off</span>'}</td>
+  <td>${r.value==1?'Full (1)':'Half (0.5)'}</td>
+  <td>${r.active?fmtPts(r.running):'—'}</td><td>${fmt(r.fallOff)}</td>
+  <td><div class="row"><button class="ghost small" onclick="editPoint(${p.id},${r.id})">Edit</button>
+  <button class="danger small" onclick="delPoint(${p.id},${r.id})">Delete</button></div></td></tr>`).join('')}
+ </tbody></table>`:'<p class="muted">No points logged yet. Add the first absence above.</p>'}
+ </div>
+ <button style="width:100%" onclick="makeImage(${p.id})">🖼 Make an image of this person's points</button>
+ <div class="row" style="margin-top:8px">
+ <button class="ghost" onclick="editPerson(${p.id})">Rename</button>
+ <button class="danger" onclick="delPerson(${p.id})">Remove person</button></div>`}
+
+// ---------- people ----------
+function editPerson(id){let p=DB.people.find(x=>x.id==id);
+ modal(`<h2>${p?'Rename person':'Add person'}</h2>
+ <label>Name</label><input id="m_name" value="${esc(p?p.name:'')}" placeholder="Person's name">
+ <div class="row" style="margin-top:12px"><button onclick="savePerson(${id||0})">Save</button>
+ <button class="ghost" onclick="closeModal()">Cancel</button></div>`);
+ setTimeout(()=>$('#m_name').focus(),50)}
+async function savePerson(id){let name=$('#m_name').value.trim();
+ if(!name)return alert('Name required');
+ if(id){let p=DB.people.find(x=>x.id==id);p.name=name}
+ else{let p={id:uid(),name,points:[]};DB.people.push(p);currentId=p.id}
+ closeModal();await persist();toast('Saved ✓')}
+async function delPerson(id){let p=DB.people.find(x=>x.id==id);
+ if(!confirm('Remove '+p.name+' and all their logged points?'))return;
+ DB.people=DB.people.filter(x=>x.id!=id);currentId=null;await persist();toast('Removed')}
+
+// ---------- points ----------
+let pointValue=1;
+function editPoint(pid,ptid){let p=DB.people.find(x=>x.id==pid);
+ let pt=ptid?p.points.find(x=>x.id==ptid):null;pointValue=pt?pt.value:1;
+ modal(`<h2>${pt?'Edit':'Add'} point — ${esc(p.name)}</h2>
+ <label>Absence date</label><input id="m_date" type="date" value="${pt?pt.date:todayISO()}">
+ <label>Absence type</label><div class="row">
+ <button id="seg_full" class="seg ${pointValue==1?'on':''}" onclick="setPointValue(1)">Full shift · 1</button>
+ <button id="seg_half" class="seg ${pointValue==0.5?'on':''}" onclick="setPointValue(0.5)">Half shift · 0.5</button></div>
+ <p class="muted tiny" id="m_preview"></p>
+ <div class="row" style="margin-top:12px"><button onclick="savePoint(${pid},${ptid||0})">Save point</button>
+ <button class="ghost" onclick="closeModal()">Cancel</button></div>`);
+ $('#m_date').addEventListener('change',previewPoint);previewPoint()}
+function setPointValue(v){pointValue=v;
+ $('#seg_full').classList.toggle('on',v==1);$('#seg_half').classList.toggle('on',v==0.5);previewPoint()}
+function previewPoint(){let d=$('#m_date').value,el=$('#m_preview');if(!el)return;
+ el.textContent=d?('Falls off '+fmt(fallOffISO(d))+(isActive(d)?' · counts now':' · already fallen off')):''}
+async function savePoint(pid,ptid){let p=DB.people.find(x=>x.id==pid),d=$('#m_date').value;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return alert('Pick an absence date');
+ if(ptid){let pt=p.points.find(x=>x.id==ptid);pt.date=d;pt.value=pointValue}
+ else p.points.push({id:uid(),date:d,value:pointValue});
+ closeModal();await persist();toast('Point saved ✓')}
+async function delPoint(pid,ptid){let p=DB.people.find(x=>x.id==pid);
+ let pt=p.points.find(x=>x.id==ptid);
+ if(!confirm('Delete the '+(pt.value==1?'full':'half')+' point from '+fmt(pt.date)+'?'))return;
+ p.points=p.points.filter(x=>x.id!=ptid);await persist();toast('Point deleted')}
+
+// ---------- per-person image ----------
+let imageBlob=null,imageName='points.png';
+function makeImage(pid){let p=DB.people.find(x=>x.id==pid),s=personStats(p);
+ let W=900,rowH=54,headH=250,footH=70,H=headH+Math.max(1,s.rows.length)*rowH+footH;
+ let c=document.createElement('canvas');c.width=W;c.height=H;let x=c.getContext('2d');
+ x.fillStyle='#141927';x.fillRect(0,0,W,H);
+ x.fillStyle='#4f6df5';x.fillRect(0,0,W,10);
+ x.fillStyle='#eef1f8';x.font='700 44px -apple-system,system-ui,sans-serif';
+ x.fillText(p.name,48,86,W-96);
+ x.font='400 30px -apple-system,system-ui,sans-serif';x.fillStyle='#a9b8e8';
+ x.fillText('Current total: '+fmtPts(s.activeTotal)+' pts',48,140);
+ x.fillText('Next fall-off: '+(s.nextFall?fmt(s.nextFall):'—'),48,186);
+ let cols=[48,330,520,680],heads=['Absence','Full/Half','Running','Falls off'];
+ x.font='600 24px -apple-system,system-ui,sans-serif';x.fillStyle='#9aa3b8';
+ heads.forEach((h,i)=>x.fillText(h,cols[i],headH-14));
+ x.strokeStyle='#39436a';x.beginPath();x.moveTo(48,headH);x.lineTo(W-48,headH);x.stroke();
+ x.font='400 28px -apple-system,system-ui,sans-serif';
+ if(!s.rows.length){x.fillStyle='#9aa3b8';x.fillText('No points logged.',48,headH+44)}
+ s.rows.forEach((r,i)=>{let y=headH+40+i*rowH;
+  x.fillStyle=r.active?'#eef1f8':'#6b748c';
+  x.fillText(fmt(r.date)+(r.active?'':'  off'),cols[0],y);
+  x.fillText(r.value==1?'Full (1)':'Half (0.5)',cols[1],y);
+  x.fillText(r.active?fmtPts(r.running):'—',cols[2],y);
+  x.fillText(fmt(r.fallOff),cols[3],y)});
+ x.fillStyle='#6b748c';x.font='400 22px -apple-system,system-ui,sans-serif';
+ x.fillText('Points fall off 181 days after the absence · '+fmt(todayISO()),48,H-26);
+ imageName=p.name.replace(/[^\w-]+/g,'-')+'-points.png';
+ c.toBlob(b=>{imageBlob=b;let url=URL.createObjectURL(b);
+  modal(`<h2>${esc(p.name)}'s points</h2><img class="preview" src="${url}">
+  <div class="row"><button onclick="shareImage()">Share</button>
+  <button class="ghost" onclick="downloadImage()">Download</button>
+  <button class="ghost" onclick="closeModal()">Close</button></div>`)},'image/png')}
+async function shareImage(){if(!imageBlob)return;
+ let file=new File([imageBlob],imageName,{type:'image/png'});
+ if(navigator.canShare&&navigator.canShare({files:[file]})){
+  try{await navigator.share({files:[file],title:'Points'});return}catch(e){if(e.name=='AbortError')return}}
+ toast('Sharing not available here — use Download')}
+function downloadImage(){if(!imageBlob)return;
+ let a=document.createElement('a');a.href=URL.createObjectURL(imageBlob);a.download=imageName;a.click()}
+
+// ---------- settings / backup ----------
+function viewSettings(){$('#app').innerHTML=`
+ <div class="card"><h2>Backup</h2>
+ <button style="width:100%" onclick="exportJSON()">Export JSON</button>
+ <label>Import JSON (replaces current data)</label>
+ <input id="imp" type="file" accept=".json,application/json" onchange="importJSON(this)">
+ <div id="impmsg" class="muted tiny"></div>
+ <p class="muted tiny">Export saves the whole roster and every point to a file you can keep or move to another device.</p></div>
+ <div class="card"><h2>GitHub auto-backup</h2>
+ <p class="muted">1. Create a <b>private</b> repo (e.g. points-backup).<br>
+ 2. GitHub → Settings → Developer settings → Fine-grained tokens → Generate: repository access = only that repo, Contents = Read and write.<br>
+ 3. Paste token + repo below. Token stays on this device only, never in the app code. Backup pushes automatically after changes.</p>
+ <input id="ghrepo" placeholder="owner/points-backup" value="${esc(localStorage.points_ghrepo||'')}">
+ <input id="ghtoken" type="password" placeholder="Fine-grained token" value="${esc(localStorage.points_ghtoken||'')}">
+ <div class="row"><button onclick="saveGH()">Save</button>
+ <button class="ghost" onclick="ghBackup(true)">Backup now</button>
+ <button class="ghost" onclick="ghRestore()">Restore</button></div>
+ <div id="ghmsg" class="muted tiny"></div></div>
+ <div class="card"><h2>About</h2><p class="muted tiny">Points Tracker PWA v1. Full-shift absence = 1 point,
+ half-shift = 0.5, each point falls off 181 days after the absence. Data lives on this device (IndexedDB), works offline.
+ Install: Safari Share → Add to Home Screen.</p></div>`}
+function exportJSON(){let b=new Blob([JSON.stringify(DB,null,1)],{type:'application/json'}),
+ a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='points-backup.json';a.click()}
+async function importJSON(inp){let file=inp.files[0],msg=$('#impmsg');if(!file)return;
+ msg.textContent='Reading '+file.name+'…';
+ try{let data=JSON.parse(await file.text());
+  if(!data||!Array.isArray(data.people))throw new Error('file has no roster (expected a points-backup.json export)');
+  DB=data;normalize();currentId=null;await save();
+  let pts=DB.people.reduce((n,p)=>n+p.points.length,0);
+  render();toast('Imported '+DB.people.length+' people, '+pts+' points ✓');
+  let m2=$('#impmsg');if(m2)m2.textContent='Imported '+file.name+': '+DB.people.length+' people, '+pts+' points.'}
+ catch(e){msg.textContent='Import failed for '+file.name+': '+e.message;alert('Import failed: '+e.message)}}
+function saveGH(){localStorage.points_ghrepo=$('#ghrepo').value.trim();
+ localStorage.points_ghtoken=$('#ghtoken').value.trim();toast('GitHub settings saved')}
+const b64=s=>btoa(unescape(encodeURIComponent(s)));
+async function ghBackup(manual){if(!localStorage.points_ghtoken||!localStorage.points_ghrepo){
+  if(manual)alert('Set token + repo first');return}
+ try{let url=`https://api.github.com/repos/${localStorage.points_ghrepo}/contents/points-backup.json`,
+  h={Authorization:'Bearer '+localStorage.points_ghtoken,Accept:'application/vnd.github+json'},sha;
+  let cur=await fetch(url,{headers:h});if(cur.ok)sha=(await cur.json()).sha;
+  let r=await fetch(url,{method:'PUT',headers:h,body:JSON.stringify({
+   message:'Points backup '+new Date().toISOString(),content:b64(JSON.stringify(DB)),sha})});
+  let msg=r.ok?'Backed up to GitHub ✓':'GitHub backup failed ('+r.status+')';
+  if(manual&&$('#ghmsg'))$('#ghmsg').textContent=msg;else if(r.ok)toast(msg)}
+ catch(e){if(manual)alert('Backup error: '+e.message)}}
+async function ghRestore(){try{let r=await fetch(
+ `https://api.github.com/repos/${localStorage.points_ghrepo}/contents/points-backup.json`,
+ {headers:{Authorization:'Bearer '+localStorage.points_ghtoken,Accept:'application/vnd.github.raw+json'}});
+ if(!r.ok)return alert('Restore failed '+r.status);
+ DB=await r.json();normalize();currentId=null;await save();render();toast('Restored from GitHub ✓')}
+ catch(e){alert('Restore error: '+e.message)}}
+
+// ---------- helpers ----------
+function modal(html){$('#modal').innerHTML=`<div class="modal"><div class="card">${html}</div></div>`}
+function closeModal(){$('#modal').innerHTML=''}
+load().then(render);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
